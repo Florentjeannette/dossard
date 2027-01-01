@@ -726,12 +726,18 @@ function sleepLink(){
 }
 
 /* ---------- COURSES ---------- */
-const shopOf=k=>({days:[0,1,2,3,4,5,6],ck:{},rm:{},q:{},mv:{},add:[],...(St.shop[k]||{})});
+/* ck coché, q modifié à la main, rm retiré. cq, qb, rb : quantité qu'il fallait à ce moment-là. S'il en faut plus ensuite, le supplément réapparaît */
+const shopOf=k=>({days:[0,1,2,3,4,5,6],ck:{},rm:{},q:{},mv:{},add:[],cq:{},qb:{},rb:{},...(St.shop[k]||{})});
+const plusQ=(x,b)=>b!=null&&x.q>b*1.05&&qty(x.q,x.u)!==qty(b,x.u);
 const ownShop=k=>St.shop[k]=shopOf(k);
 /* Magasins : b boucher, o O'tera, p poissonnier, m marché, g grande surface. Chaque rayon a son magasin, réglable */
 const MAGS=['b','p','o','m','g'],RAYM=['Viande',PO,V,HE,F,CR,PA,EP,PL];
 const magR=r=>St.p.ray[r]||(r==='Viande'?'b':r===PO?'p':'o');
 const magDe=x=>RAYM.includes(x.ray)?magR(x.ray):x.shop||'o';
+/* Les ingrédients d'une fournée vont dans la liste de la semaine où on commence à la manger (l.k : choix à la main) */
+const lotK=l=>l.k||monday(lotDays(l.id)[0]||l.d);
+/* Celles à venir comptent même si leur jour n'est pas coché */
+const lotsDe=(k,S)=>St.lots.filter(l=>allR(l.r)&&lotK(l)===k&&(l.d>=today()||monday(l.d)!==k||S.days.some(i=>addD(k,i)===l.d)));
 function courses(k){
  const S=shopOf(k),M=menu(k),R={},add=(x,f=1)=>{const r=R[x.key]||(R[x.key]={...x,q:0});r.q+=x.q*f};
  for(const i of S.days){const date=addD(k,i),cs=carbSplit(need(k,i));
@@ -740,19 +746,24 @@ function courses(k){
    if(M[i].plus&&M[i].plus[x])mealIng(M[i][x],date).forEach(g=>add(g,St.p.pers));
    const t=M[i].dbl&&M[i].dbl[x];if(t){const T=at(t.d);mealIng(M[i][x],date,carbSplit(need(T.k,T.i))[t.s]).forEach(g=>add(g,St.p.pers))}}
   if(!lotAt(M[i]))mealIng(M[i].s,date).forEach(x=>add(x));
-  St.lots.filter(l=>l.d===date&&allR(l.r)).forEach(l=>mealIng(l.r,date).forEach(x=>add(x,l.n))); // toute la fournée s'achète pour le jour où on la prépare
+  
   if(St.p.ban)add({key:'banane',n:'Bananes',q:St.p.ban,u:'pc',shop:'o',ray:F});}
+ const LT=lotsDe(k,S);LT.forEach(l=>mealIng(l.r,l.d).forEach(x=>add(x,l.n))); // toute la fournée s'achète pour le jour où on la prépare
  const eps=new Set();for(const i of S.days)for(const x of['l','s','d']){if(M[i].box&&M[i].box[x]||x==='s'&&lotAt(M[i]))continue;const r=allR(parts(M[i][x])[0]);if(r&&r.ep)r.ep.forEach(e=>e!=='poivre'&&eps.add(e))}
- St.lots.forEach(l=>{const r=allR(l.r);if(r&&S.days.some(i=>addD(k,i)===l.d))r.ep.forEach(e=>e!=='poivre'&&eps.add(e))});
+ LT.forEach(l=>allR(l.r).ep.forEach(e=>e!=='poivre'&&eps.add(e)));
  let L=Object.values(R).map(x=>({...x,txt:S.q[x.key]??qty(x.q,x.u),mod:S.q[x.key]!=null,ray:x.ray||'Viande'}));
  L.forEach(x=>x.shop=S.mv[x.key]||St.p.art[x.key]||magDe(x));
- if(eps.size)L.push({key:'epices',n:'Épices et condiments : '+[...eps].sort((a,b)=>a.localeCompare(b,'fr')).join(', '),txt:S.q.epices??'',shop:S.mv.epices||St.p.art.epices||St.p.ray[PL]||'o',ray:PL});
+ if(eps.size)L.push({key:'epices',ep:[...eps],n:'Épices et condiments : '+[...eps].sort((a,b)=>a.localeCompare(b,'fr')).join(', '),txt:S.q.epices??'',shop:S.mv.epices||St.p.art.epices||St.p.ray[PL]||'o',ray:PL});
  for(const e of[...St.each.map(e=>({...e,ev:1})),...S.add])L.push({key:'a:'+e.id,n:e.n,txt:S.q['a:'+e.id]??e.q,shop:S.mv['a:'+e.id]||e.shop,ray:'Ajouts perso',perso:1,ev:e.ev});
- L.forEach(x=>x.on=!!S.ck[x.key]);
- const rm=L.filter(x=>S.rm[x.key]);L=L.filter(x=>!S.rm[x.key]);
+ L.forEach(x=>{const y=x.key;x.on=!!S.ck[y];x.rm=!!S.rm[y];
+  if(x.ep){const b=x.rm?S.rb[y]:x.on?S.cq[y]:null,z=b&&x.ep.filter(e=>!b.includes(e));if(z&&z.length){x.on=x.rm=false;x.n='Épices et condiments : '+z.join(', ');x.had=1}return}
+  if(x.q==null||x.perso)return;const b=x.rm?S.rb[y]:x.on?S.cq[y]:null;
+  if(plusQ(x,b)){x.on=x.rm=false;x.mod=false;x.txt='+ '+qty(x.q-b,x.u);x.had=1}
+  else if(x.mod&&plusQ(x,S.qb[y]))x.txt=S.q[y]+' + '+qty(x.q-S.qb[y],x.u)});
+ const rm=L.filter(x=>x.rm);L=L.filter(x=>!x.rm);
  const o=[...RAY,'Viande','Mes recettes','Ajouts perso'];
  L.sort((a,b)=>o.indexOf(a.ray)-o.indexOf(b.ray)||a.n.localeCompare(b.n,'fr'));
- return{S,L,rm,...Object.fromEntries(MAGS.map(k=>[k,L.filter(x=>x.shop===k)]))};
+ return{S,L,rm,LT,...Object.fromEntries(MAGS.map(k=>[k,L.filter(x=>x.shop===k)]))};
 }
 function qty(q,u){if(u==='dose')return nf(Math.ceil(q*2-.01)/2,1)+' dose'+(q>=2?'s':'');if(u==='bq'){const n=Math.ceil(q-.05)||1;return n+' bouquet'+(n>1?'s':'')}if(u==='pc')return String(Math.ceil(q-.01));if(u&&!['g','ml'].includes(u))return nf(q,1)+' '+u;const s=u==='ml'?10:q<100?10:50;q=Math.ceil(q/s-.001)*s;return q>=1000?nf(q/1000,2)+(u==='ml'?' L':' kg'):q+' '+u}
 const groups=l=>{const g=[];l.forEach(x=>{const y=g[g.length-1];y&&y[0]===x.ray?y[1].push(x):g.push([x.ray,[x]])});return g};
@@ -837,7 +848,7 @@ profil(){
  <section><h2>Poids</h2><div class="panel">${sp||'<p class="mut">La courbe apparaît dès ta deuxième pesée.</p>'}${(t=>t?`<div class="tip">Tu ${t<0?'perds':'prends'} environ ${nf(Math.abs(t),1)} kg par semaine. ${t<0?'Si ce n’est pas voulu, mange un peu plus.':'Si ce n’est pas voulu, réduis un peu.'}<br><button class="lnk" data-a="adj" data-x="${t<0?200:-200}">Ajuster mes besoins de ${t<0?'+':'−'}200 kcal</button></div>`:'')(tendance())}<button class="btn full" style="margin-top:12px" data-a="poids">Noter mon poids</button></div></section>
  <section><h2>Réglages</h2><div class="panel"><button class="row sp" style="width:100%;min-height:52px" data-a="wsw" role="switch" aria-checked="${!!P.whey}"><span><span class="b">Je prends de la whey</span><br><span class="sm mut">${P.whey?`${nf(P.whey,1)} g de protéines par dose`:'Elle n’apparaît nulle part dans l’appli'}</span></span><span class="sw ${P.whey?'on':''}"></span></button></div></section>
  <section><h2>Sauvegarde</h2><div class="panel"><p class="sm mut">Tes données sont uniquement sur ce téléphone. Fais une sauvegarde de temps en temps, surtout avant d’en changer.</p>${St.bk?`<p class="sm" style="margin-top:6px">Dernière sauvegarde : ${dt(St.bk).getDate()} ${MOIS[dt(St.bk).getMonth()]}</p>`:''}<div class="acts" style="margin-top:12px"><button class="btn" data-a="exp">Sauvegarder</button><button class="btn" data-a="imp">Restaurer</button></div></div></section>
- <section><h2>Partager Dossard</h2><div class="panel"><p class="sm mut">Envoie l’appli à un pote : il crée son profil sur son téléphone et tout se calcule pour lui. Vos données restent séparées.</p><button class="btn full" style="margin-top:12px" data-a="inv">Envoyer l’appli à un pote</button><button class="lnk" style="margin-top:8px;color:var(--bad)" data-a="zero">Effacer ce profil et en créer un autre</button></div></section><p class="sm mut" style="margin-top:20px;text-align:center">Dossard, version 4</p>`;
+ <section><h2>Partager Dossard</h2><div class="panel"><p class="sm mut">Envoie l’appli à un pote : il crée son profil sur son téléphone et tout se calcule pour lui. Vos données restent séparées.</p><button class="btn full" style="margin-top:12px" data-a="inv">Envoyer l’appli à un pote</button><button class="lnk" style="margin-top:8px;color:var(--bad)" data-a="zero">Effacer ce profil et en créer un autre</button></div></section><p class="sm mut" style="margin-top:20px;text-align:center">Dossard, version 4.2</p>`;
 },
 semaine(){
  const t=V0.sem;let c='';
@@ -894,9 +905,9 @@ nutrition(){
 },
 courses(){
  const C=courses(V0.k),S=C.S,n=C.L.length,ok=C.L.filter(x=>x.on).length;
- const it=x=>`<div class="li ${x.on?'on':''}"><button class="c" data-a="ck" data-x="${h(x.key)}" aria-pressed="${x.on}"><span class="ck ${x.on?'on':''}">✓</span><span class="g1 n">${h(x.n)}${x.mod?' <span class="sm mut">(modifié)</span>':''}${x.ev?' <span class="sm mut">(chaque semaine)</span>':''}</span><span class="q">${h(x.txt)}</span></button><button class="ib" data-a="shed" data-x="${h(x.key)}" aria-label="Modifier ${h(x.n)}">${PEN}</button></div>`;
+ const it=x=>`<div class="li ${x.on?'on':''}"><button class="c" data-a="ck" data-x="${h(x.key)}" aria-pressed="${x.on}"><span class="ck ${x.on?'on':''}">✓</span><span class="g1 n">${h(x.n)}${x.mod?' <span class="sm mut">(modifié)</span>':''}${x.had?' <span class="sm b">en plus de ce que tu as déjà</span>':''}${x.ev?' <span class="sm mut">(chaque semaine)</span>':''}</span><span class="q">${h(x.txt)}</span></button><button class="ib" data-a="shed" data-x="${h(x.key)}" aria-label="Modifier ${h(x.n)}">${PEN}</button></div>`;
  const bl=(id,t,l)=>`<section><div class="panel shop ${id}"><div class="row sp"><h2>${t}</h2><span class="sm mut">${l.filter(x=>x.on).length} sur ${l.length}</span></div>${l.length?groups(l).map(([r,g])=>`${r==='Ajouts perso'||new Set(l.map(y=>y.ray)).size>1?`<div class="ray">${r===PL?'À vérifier dans tes placards':r}</div>`:''}${g.map(it).join('')}`).join(''):'<p class="mut" style="margin-top:8px">Rien à prendre ici.</p>'}<button class="add" data-a="shadd" data-x="${id}">+ Ajouter un article</button></div></section>`;
- return`<h1>Courses</h1><div class="panel" style="margin-top:14px">${wkNav()}<div class="lab" style="margin-top:12px">Je fais les courses pour</div><div class="dstrip" style="margin-top:0">${JOURS.map((j,i)=>`<button class="${S.days.includes(i)?'on':''}" data-a="sd" data-x="${i}" aria-pressed="${S.days.includes(i)}">${j.slice(0,3)}</button>`).join('')}</div><div class="acts" style="margin-top:14px"><button class="btn pri" data-a="pdf">Télécharger en PDF</button><button class="btn" data-a="txt">Partager</button></div><p class="sm mut" style="margin-top:10px">${ok} article${ok>1?'s':''} sur ${n} dans le panier</p><button class="lnk" data-a="mags">Choisir où j’achète quoi</button></div>
+ return`<h1>Courses</h1><div class="panel" style="margin-top:14px">${wkNav()}<div class="lab" style="margin-top:12px">Je fais les courses pour</div><div class="dstrip" style="margin-top:0">${JOURS.map((j,i)=>`<button class="${S.days.includes(i)?'on':''}" data-a="sd" data-x="${i}" aria-pressed="${S.days.includes(i)}">${j.slice(0,3)}</button>`).join('')}</div><div class="acts" style="margin-top:14px"><button class="btn pri" data-a="pdf">Télécharger en PDF</button><button class="btn" data-a="txt">Partager</button></div><p class="sm mut" style="margin-top:10px">${ok} article${ok>1?'s':''} sur ${n} dans le panier</p><button class="lnk" data-a="mags">Choisir où j’achète quoi</button></div>${(()=>{const ail=St.lots.filter(l=>allR(l.r)&&l.d>=today()&&!C.LT.includes(l)&&(monday(l.d)===V0.k||lotDays(l.id).some(y=>monday(y)===V0.k))),av=C.LT.filter(l=>l.d>=today());return av.length||ail.length?`<div class="panel"><span class="b">Mes encas à préparer</span>${av.map(l=>`<p class="sm" style="margin-top:6px">${h(mealName(l.r,l.d))} : compris dans cette liste. Tu le prépares ${jn(l.d)}, fais ces courses avant.</p>`).join('')}${ail.map(l=>`<p class="sm" style="margin-top:6px">${h(mealName(l.r,l.d))}, préparé ${jn(l.d)} : ses ingrédients sont dans la liste ${range(lotK(l))}</p><button class="lnk" data-a="cwk" data-x="${lotK(l)}">Voir cette liste</button> <button class="lnk" data-a="lotmv" data-x="${l.id}">Les mettre ici</button>`).join('')}</div>`:''})()}
  ${MAGS.filter(k=>C[k].length).map(k=>bl(k,h(SHN(k)),C[k])).join('')||'<section><div class="panel">Rien à acheter pour ces jours.</div></section>'}
  <div class="row wrap" style="margin-top:14px">${C.rm.length?`<button class="lnk" data-a="shrm">Remettre les ${C.rm.length} articles retirés</button>`:''}${ok?'<button class="lnk" data-a="shck">Tout décocher</button>':''}</div>`;
 }};
@@ -925,7 +936,7 @@ function render(top){
  $('#nav').innerHTML=Object.keys(PG).map(t=>`<button class="${V0.tab===t?'on':''}" data-a="go" data-x="${t}" ${V0.tab===t?'aria-current="page"':''}><svg viewBox="0 0 25 25">${ICO[t]}</svg>${cap(t)}</button>`).join('');
  if(top)scrollTo(0,0);
 }
-const up=()=>{save();render()};
+const up=()=>{St.lots=St.lots.filter(l=>!(l.u&&l.d>=today()&&!lotDays(l.id).length));save();render()};
 let tT;function toast(m){const t=$('#ts');t.textContent=m;t.className='on';clearTimeout(tT);tT=setTimeout(()=>t.className='',4200)}
 
 /* ---------- FEUILLES ---------- */
@@ -1226,17 +1237,19 @@ fav(d,el){if(St.fav[d.x])delete St.fav[d.x];else St.fav[d.x]=1;const on=!!St.fav
 /* Interrupteur whey */
 wsw(){const P=St.p;if(P.whey){P.wd=P.whey;P.whey=0;St.lots=St.lots.filter(l=>{if(!allR(l.r).whey)return true;lotDays(l.id).forEach(y=>{const m=at(y).m;setSnack(m,'k1')});return false});Object.values(St.menus).forEach(M=>Object.values(M).forEach(m=>{const r=allR(parts(m.s)[0]);if(r&&r.whey)setSnack(m,'k1')}))}else P.whey=P.wd||25;up();toast(P.whey?`Whey activée : ${nf(P.whey,1)} g par dose.`:'Whey retirée de toute l’appli.')},
 /* Fournées */
+lotmv(d){const l=lotBy(d.x);l.k=V0.k;up();toast('Ingrédients déplacés dans cette liste.')},
+cwk(d){V0.k=d.x;V0.i=di();render(1)},
 lotl(){const m=dt(today()).getMonth()+1,A1=Object.values(REC).filter(r=>r.lot&&okR(r)&&inSeason(r,m)).sort((a,b)=>(St.fav[a.id]?0:1)-(St.fav[b.id]?0:1)||mealProt(b.id,today())-mealProt(a.id,today()));
  sheet('Encas de la semaine',`<p class="mut" style="margin:6px 0 12px">Tu prépares une fois, tu en as pour plusieurs jours. Les salés et le gâteau de riz voyagent au frais, les autres tiennent bien une demi-journée dans le sac.</p>${A1.map(r=>`<button class="pick" data-a="lots" data-x="${r.id}"><span class="g1"><span class="b">${St.fav[r.id]?'★ ':''}${h(mealName(r.id,today()))}</span><br><span class="sm mut">${r.lot} parts, ${dur(r.t)}, ${r.kp} jours au frigo</span></span><span class="num" style="font-size:18px">${mealProt(r.id,today())} g</span></button>`).join('')}<p class="sm mut" style="margin-top:12px">Protéines pour une part.</p>`)},
 lots(d){shLot(d.x)},lote(d){const l=lotBy(d.x);shLot(l.r,null,l)},
 lotc(d){D.d=d.v;const r=allR(D.r);if(!D.man)D.j=defJ(D.d,D.n);D.j=D.j.filter(y=>y>=D.d&&y<=addD(D.d,10));shLotMaj()},
 lotj(d){D.man=1;const y=d.v;if(D.j.includes(y))D.j=D.j.filter(z=>z!==y);else if(D.j.length>=D.n)return toast(`Il n’y a que ${D.n} parts.`);else D.j=[...D.j,y];shLotMaj()},
-lotsv(){const q={...D};close();let l=q.id&&lotBy(q.id);if(l){lotDays(l.id).forEach(y=>setSnack(at(y).m,'none'));l.d=q.d}else{l={id:uid(),r:q.r,d:q.d,n:q.n};St.lots.push(l)}q.j.forEach(y=>{const m=at(y).m;setSnack(m,l.r);m.lot={...m.lot,s:l.id}});up();toast(`${mealName(l.r,l.d)} : à préparer ${jn(l.d)}. Ingrédients ajoutés aux courses.`)},
+lotsv(){const q={...D};close();let l=q.id&&lotBy(q.id);if(l){lotDays(l.id).forEach(y=>setSnack(at(y).m,'none'));l.d=q.d}else{l={id:uid(),r:q.r,d:q.d,n:q.n};St.lots.push(l)}q.j.forEach(y=>{const m=at(y).m;setSnack(m,l.r);m.lot={...m.lot,s:l.id}});l.u=q.j.length?1:0;delete l.k;up();toast(`${mealName(l.r,l.d)} : à préparer ${jn(l.d)}. Ingrédients ajoutés aux courses${lotK(l)===V0.k?'':` de la semaine du ${range(lotK(l))}`}.`.replace('..','.'))},
 lotx(d){const l=lotBy(d.x);conf('Supprimer cette fournée ?','Elle disparaît des collations et des courses.','Supprimer',()=>{lotDays(l.id).forEach(y=>setSnack(at(y).m,'none'));St.lots=St.lots.filter(y=>y!==l);up();toast('Fournée supprimée.')})},
 libest(d){V0.i=+d.x;V0.nut='prot';render();A.est({x:d.y})},
 libn(d){$('#sh [name=ln]').value=d.v},
 libsv(d){const p=pf(val('lp')),n=val('ln').slice(0,60);if(p==null)return toast('Indique les protéines en grammes.');menu(V0.k)[d.x][d.y]='libre:'+Math.round(p)+(n?':'+n:'');close();up();toast('Repas libre enregistré.')},
-libback(d){const m=menu(V0.k)[d.x],x=d.y,o=m.old[x],v=o==='none'||allR(parts(o)[0])?o:x==='s'?'k1':'m03';if(x==='s')setSnack(m,v);else setMeal(addD(V0.k,+d.x),x,v);delete m.old[x];close();up();toast('Menu remis. La liste de courses est à jour.')},
+libback(d){const m=menu(V0.k)[d.x],x=d.y,o=m.old[x],v=o==='none'||allR(parts(o)[0])?o:x==='s'?'k1':'m03';if(x==='s'){const r=allR(v),l=r&&r.lot&&St.lots.filter(y=>y.r===v&&y.n>lotDays(y.id).length).pop();if(r&&r.lot&&!l){close();return shLot(v,addD(V0.k,+d.x))}setSnack(m,v);if(l)m.lot={...m.lot,s:l.id}}else setMeal(addD(V0.k,+d.x),x,v);delete m.old[x];close();up();toast('Menu remis. La liste de courses est à jour.')},
 nomore(d){St.no[d.x]=1;if(d.z==='s'){const M=menu(V0.k),c=Object.values(REC).filter(r=>r.m==='s'&&okR(r)&&!r.lot&&inSeason(r,dt(addD(V0.k,+d.y)).getMonth()+1));for(let i=0;i<7;i++)if(M[i].s===d.x&&!lotAt(M[i]))M[i].s=c.length?c[Math.floor(Math.random()*c.length)].id:'none';close();up();return toast('Collation écartée et remplacée.')}const M=menu(V0.k),date=addD(V0.k,+d.y),m=dt(date).getMonth()+1,u=Object.values(M).flatMap(x=>[x.l,x.d]);for(let i=0;i<7;i++)for(const x of['l','d'])if(M[i][x]===d.x&&!(M[i].from&&M[i].from[x])){const c=Object.values(REC).filter(r=>r.m.includes(x)&&okR(r)&&inSeason(r,m)),f=c.filter(r=>!u.includes(r.id));const q=(f.length?f:c.length?c:[REC.m01]);setMeal(addD(V0.k,i),x,q[Math.floor(Math.random()*q.length)].id);u.push(M[i][x])}close();up();toast('Menu écarté et remplacé.')},
 norst(){St.no={};up();toast('Tous les menus sont de nouveau proposés.')},
 newrec(){D={m:'ld'};sheet('Ma recette',`${fld('n','Nom','')}${fld('p','Protéines par personne (g)','',NUM)}<div style="margin-top:16px"><span class="lab">Quand</span>${ch('m',[['ld','Midi et soir'],['l','Midi'],['d','Soir'],['s','16h']],'ld')}</div><div style="margin-top:16px"><span class="lab">Ingrédients par personne</span><div id="rrs">${recRow()}${recRow()}</div><button class="add" data-a="rradd">+ Un ingrédient de plus</button></div><label class="fld"><span>Préparation</span><textarea name="st"></textarea></label><div class="acts"><button class="btn pri" data-a="svRec">Enregistrer</button></div>`)},
@@ -1244,10 +1257,10 @@ rradd(){$('#rrs').insertAdjacentHTML('beforeend',recRow())},
 svRec(){const n=val('n'),p=pf(val('p'));if(!n||p==null)return toast('Il faut au moins un nom et les protéines.');const id='c'+uid();St.rec[id]={id,n,m:D.m,p:Math.round(p),k:'V',steps:val('st').split('\n').filter(Boolean),ings:[...document.querySelectorAll('.rr')].map(r=>{const g=f=>r.querySelector(`[data-f=${f}]`).value.trim();return{n:g('n'),q:pf(g('q'))??1,u:g('u'),shop:g('shop')}}).filter(x=>x.n)};close();up();toast('Recette enregistrée. Tu la trouves en changeant un repas.')},
 recdel(d){delete St.rec[d.x];Object.values(St.menus).forEach(M=>Object.values(M).forEach(m=>['l','s','d'].forEach(x=>{if(m[x]===d.x)m[x]=x==='s'?'none':'m03'})));close();up();toast('Recette supprimée.')},
 sd(d){const S=ownShop(V0.k),i=+d.x;S.days=S.days.includes(i)?S.days.filter(x=>x!==i):[...S.days,i];up()},
-ck(d){const S=ownShop(V0.k);S.ck={...S.ck,[d.x]:S.ck[d.x]?0:1};up()},
+ck(d){const S=ownShop(V0.k),x=courses(V0.k).L.find(y=>y.key===d.x);S.ck={...S.ck,[d.x]:x.on?0:1};S.cq={...S.cq};if(x.on)delete S.cq[d.x];else S.cq[d.x]=x.ep||x.q;if(!x.on&&S.rm[d.x]){S.rm={...S.rm};delete S.rm[d.x]}up()},
 shck(){ownShop(V0.k).ck={};up()},shrm(){ownShop(V0.k).rm={};up()},shed(d){shShop(d.x)},
-svShop(){const S=ownShop(V0.k),C=courses(V0.k),x=C.L.find(y=>y.key===D.key),q=val('q');if(q!==x.txt)S.q={...S.q,[D.key]:q};if(!q){delete S.q[D.key]}if(D.tj){St.p.art[D.key]=D.shop;if(S.mv[D.key])delete S.mv[D.key]}else if(D.shop!==x.shop)S.mv={...S.mv,[D.key]:D.shop};close();up()},
-shdel(){const S=ownShop(V0.k),id=D.key.slice(2);if(D.ev)St.each=St.each.filter(x=>x.id!==id);else if(D.perso)S.add=S.add.filter(x=>x.id!==id);else S.rm={...S.rm,[D.key]:1};close();up();toast('Article retiré.')},
+svShop(){const S=ownShop(V0.k),C=courses(V0.k),x=C.L.find(y=>y.key===D.key),q=val('q');if(q!==x.txt){S.q={...S.q,[D.key]:q};S.qb={...S.qb,[D.key]:x.q};if(x.had){S.ck={...S.ck,[D.key]:0};if(S.rm[D.key])S.rm={...S.rm,[D.key]:0}}}if(!q){delete S.q[D.key]}if(D.tj){St.p.art[D.key]=D.shop;if(S.mv[D.key])delete S.mv[D.key]}else if(D.shop!==x.shop)S.mv={...S.mv,[D.key]:D.shop};close();up()},
+shdel(){const S=ownShop(V0.k),id=D.key.slice(2);if(D.ev)St.each=St.each.filter(x=>x.id!==id);else if(D.perso)S.add=S.add.filter(x=>x.id!==id);else{const x=courses(V0.k).L.find(y=>y.key===D.key);S.rm={...S.rm,[D.key]:1};S.rb={...S.rb,[D.key]:x&&(x.ep||x.q)}}close();up();toast('Article retiré.')},
 shadd(d){D={shop:d.x};sheet('Ajouter un article',`${fld('n','Article','')}${fld('q','Quantité','','placeholder="Ex. : 2, 500 g"')}<div style="margin-top:16px"><span class="lab">Où</span>${ch('shop',SHO(),d.x)}</div><button class="row" style="min-height:48px;margin-top:10px" data-a="tog" data-g="ev"><span class="ck">✓</span>Le remettre chaque semaine</button><div class="acts"><button class="btn pri" data-a="svAdd">Ajouter</button></div>`);$('#sh [name=n]').focus()},
 svAdd(){const n=val('n');if(!n)return toast('Écris le nom de l’article.');const e={id:uid(),n,q:val('q'),shop:D.shop};if(D.ev)St.each.push(e);else{const S=ownShop(V0.k);S.add=[...S.add,e]}close();up();toast(`${n} ajouté.`)},
 pdf(){share(pdfCourses(),`Courses ${range(V0.k)}.pdf`,'application/pdf')},
@@ -1330,6 +1343,12 @@ document.addEventListener('pointerdown',e=>{
 /* Nouveau jour quand on rouvre l'appli */
 let dayNow=today();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dayNow!==today()){dayNow=today();V0.k=monday(dayNow);V0.i=di0();if(!document.body.classList.contains('open'))render()}});
 try{localStorage.setItem(KEY+'-t','1')}catch(e){memOnly=true}
+/* Reprise : quantités de référence des articles déjà cochés, modifiés ou retirés avant la 4.1 */
+(()=>{try{if(!St.ok)return;
+ for(const k in St.menus)for(let i=0;i<7;i++){const m=St.menus[k][i];if(m.s==='k8'&&!lotAt(m)&&addD(k,i)>=today())m.s='k9'} // le banana bread se prépare maintenant en une fois
+ for(const k in St.shop){if(!St.menus[k])continue;const S=ownShop(k),l=St.lots,tot=()=>{const o={...S,ck:{},rm:{},q:{}},z=St.shop[k];St.shop[k]=o;const r={};courses(k).L.forEach(x=>r[x.key]=x.ep||x.q);St.shop[k]=z;return r};
+  const A1=tot();St.lots=[];const B1=tot();St.lots=l;for(const[f,g]of[['ck','cq'],['q','qb'],['rm','rb']]){S[g]={...S[g]};for(const y in S[f])if(S[f][y]&&S[g][y]==null&&A1[y]!=null)S[g][y]=B1[y]??A1[y]}}
+ save()}catch(e){}})();
 render();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{})}catch(e){}
 if('serviceWorker'in navigator&&/^https?:$/.test(location.protocol)&&document.querySelector('link[rel=manifest]'))navigator.serviceWorker.register('sw.js').catch(()=>{});
